@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data &amp; quality · London Housing MI</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231b64be%22/%3E%3Ctext x=%2216%22 y=%2221%22 font-size=%2213%22 font-family=%22Arial%22 font-weight=%22bold%22 fill=%22white%22 text-anchor=%22middle%22%3ELH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/style.css">
+<script src="assets/vendor/plotly.min.js"></script>
+<script src="assets/js/common.js"></script>
+</head>
+<body>
+<main>
+  <div id="banner"></div>
+  <div class="page-head">
+    <div>
+      <h1>Data &amp; quality</h1>
+      <p class="muted">Where every number comes from, when it was last refreshed, and the checks it passed. The pipeline
+        publishes this page on every run, including runs where a source failed.</p>
+    </div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid g2">
+    <div class="card">
+      <h2>Sources</h2>
+      <div id="srcTable"></div>
+    </div>
+    <div class="card">
+      <h2>Checks</h2>
+      <div id="qTable"></div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h2>Sales registered per month <span class="small muted">cleaned Price Paid Data, Greater London</span></h2>
+      <div id="volChart" class="chart"></div>
+      <p class="note">The last months are always low: sales reach the register weeks or months after completion.</p>
+    </div>
+    <div class="card">
+      <h2>Bank of England series</h2>
+      <div class="controls"><div class="seg" id="rateSel"></div></div>
+      <div id="rateChart" class="chart"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Pipeline</h2>
+    <div class="grid g2 small">
+      <div>
+        <ol class="tight">
+          <li><code>pipeline/sources.py</code> downloads the UK HPI full file, the Price Paid yearly files (keeping Greater London rows) and six Bank of England IADB series.</li>
+          <li>If a source fails, that source falls back to synthetic seed data and is flagged here and in a banner on every page.</li>
+          <li><code>sql/01_clean_sales.sql</code> keeps category A sales of houses and flats between £50k and £20m, removes deleted records and duplicates, and derives postcode district and sector.</li>
+          <li><code>pipeline/model.py</code> scores every sale out-of-fold; <code>sql/03_district_summary.sql</code> builds the district scorecard.</li>
+          <li><code>pipeline/analytics.py</code> computes trend, seasonality and momentum, and calibrates the credit-risk model.</li>
+          <li>GitHub Actions runs the pipeline on the 5th of each month and on every push, then deploys the site to GitHub Pages.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Attribution and licences</h3>
+        <ul class="tight" id="attrib"></ul>
+      </div>
+    </div>
+  </div>
+</main>
+<footer id="foot"></footer>
+<script>
+MI.chrome("data.html", LH_PAGES, LH_BRAND);
+const f = MI.fmt;
+(async () => {
+  const [meta, q, bm, rates] = await Promise.all(["meta.json", "quality.json", "borough_month.json", "rates.json"].map(MI.loadJSON));
+  MI.seedBanner(meta, document.getElementById("banner"));
+  const counts = { pass: 0, warn: 0, fail: 0 }; q.forEach((c) => counts[c.result]++);
+  const live = Object.values(meta.sources).filter((s) => s.mode === "live").length;
+  document.getElementById("tiles").innerHTML = [
+    MI.tile("Last build", meta.built_utc.slice(0, 10), `${meta.built_utc.slice(11)} UTC`),
+    MI.tile("Sources live", `${live} / ${Object.keys(meta.sources).length}`, meta.data_mode === "live" ? "all published data" : "others on seed data", meta.data_mode === "live" ? "up" : "down"),
+    MI.tile("Checks passed", `${counts.pass} / ${q.length}`, `${counts.warn} warnings · ${counts.fail} failures`, counts.fail ? "down" : "up"),
+    MI.tile("UK HPI latest", f.month(meta.hpi_latest), "latest two months provisional"),
+    MI.tile("Latest registered sale", meta.ppd_latest, `Price Paid years ${meta.ppd_years.join(", ")}`),
+  ].join("");
+  const NAMES = { hpi: "UK House Price Index (full file)", ppd: "Price Paid Data (yearly files)" };
+  const src = Object.entries(meta.sources).map(([k, v]) => ({ name: NAMES[k] || `Bank of England ${k.replace("boe_", "")}`, mode: v.mode,
+    detail: v.mode === "live" ? [].concat(v.url).map((u) => `<a href="${u}" target="_blank" rel="noopener">${u.split("/").pop().split("?")[0] || "link"}</a>`).join(", ") : (v.error || "") }));
+  const pill = (r) => `<span class="pill ${r}"><span class="dot"></span>${r}</span>`;
+  MI.table(document.getElementById("srcTable"), src, [{ key: "name", label: "Source" },
+    { key: "mode", label: "Status", fmt: (v) => (v === "live" ? pill("pass").replace("pass</span>", "live</span>") : pill("warn").replace("warn</span>", "seed</span>")) },
+    { key: "detail", label: "Detail", fmt: (v) => `<span class="small" style="white-space:normal">${v}</span>` }], { pageSize: 0 });
+  MI.table(document.getElementById("qTable"), q, [{ key: "source", label: "Source" }, { key: "check", label: "Check", fmt: (v) => `<span style="white-space:normal">${v}</span>` },
+    { key: "result", label: "Result", fmt: pill }, { key: "detail", label: "Detail", fmt: (v) => `<span class="small muted" style="white-space:normal">${v}</span>` }], { pageSize: 0 });
+
+  const byMonth = {}, types = { F: "Flats", T: "Terraced", S: "Semi-detached", D: "Detached" };
+  bm.forEach((r) => { (byMonth[r.ptype] ??= {}); byMonth[r.ptype][r.month] = (byMonth[r.ptype][r.month] || 0) + r.sales; });
+  const months = [...new Set(bm.map((r) => r.month))].sort();
+  const drawVol = () => MI.plot("volChart", Object.keys(types).map((t, i) => ({ x: months, y: months.map((m) => byMonth[t]?.[m] || 0), name: types[t], type: "bar",
+    marker: { color: MI.series(i + 1), line: { color: MI.css("--surface-1"), width: 1 } }, hovertemplate: `${types[t]}: %{y:,}<extra></extra>` })),
+    { barmode: "stack", hovermode: "x unified", bargap: 0.15 });
+  const codes = Object.keys(rates.labels);
+  let cur = "IUMBV34";
+  document.getElementById("rateSel").innerHTML = codes.map((c) => `<button data-c="${c}" class="${c === cur ? "on" : ""}" title="${rates.labels[c]}">${c}</button>`).join("");
+  const drawRate = () => MI.plot("rateChart", [{ x: rates.dates, y: rates[cur], type: "scatter", mode: "lines", line: { color: MI.series(1), width: 2 }, name: rates.labels[cur],
+    hovertemplate: `%{x|%b %Y}: %{y:,.2f}<extra>${cur}</extra>` }], { showlegend: false, hovermode: "x unified",
+    annotations: [{ text: rates.labels[cur], xref: "paper", yref: "paper", x: 0, y: 1.08, showarrow: false, xanchor: "left", font: { color: MI.css("--text-primary") } }], margin: { l: 56, r: 10, t: 28, b: 36 } });
+  document.querySelectorAll("#rateSel button").forEach((b) => b.onclick = () => { cur = b.dataset.c; document.querySelectorAll("#rateSel button").forEach((x) => x.classList.toggle("on", x === b)); drawRate(); });
+  const draw = () => { drawVol(); drawRate(); }; draw(); addEventListener("themechange", draw);
+  document.getElementById("attrib").innerHTML = meta.attribution.map((a) => `<li>${a}</li>`).join("");
+  document.getElementById("foot").textContent = `Data built ${meta.built_utc} UTC`;
+})();
+</script>
+</body>
+</html>
