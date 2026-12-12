@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank · London Housing MI</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231b64be%22/%3E%3Ctext x=%2216%22 y=%2221%22 font-size=%2213%22 font-family=%22Arial%22 font-weight=%22bold%22 fill=%22white%22 text-anchor=%22middle%22%3ELH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/style.css">
+<script src="assets/vendor/plotly.min.js"></script>
+<script src="assets/js/common.js"></script>
+<script src="assets/js/afford.js"></script>
+<script src="assets/js/creditrisk.js"></script>
+</head>
+<body>
+<main>
+  <div id="banner"></div>
+  <div class="page-head">
+    <div>
+      <h1>Bank: portfolio credit risk</h1>
+      <p class="muted">A lender's book of London mortgages to borrowers like the Customer page household. Each loan is originated
+        at the borough price and market rate of its month, then simulated five years forward under Bank Rate, house-price and
+        recession scenarios. The simulation runs in your browser.</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="controls" style="margin:0">
+      <label class="field">Scenario <select id="scenario"></select></label>
+      <label class="field">Typical borrower income (£) <input id="income" type="number" step="5000"></label>
+      <label class="field">LTV mix at origination <select id="mix"><option value="conservative">Conservative</option><option value="typical" selected>Typical</option><option value="high">High LTV</option></select></label>
+      <label class="field">Loans <select id="N"><option>1000</option><option selected>2000</option><option>4000</option></select></label>
+      <label class="field">Macro paths <select id="paths"><option>200</option><option selected>400</option><option>800</option></select></label>
+      <label class="field">Base annual PD (%) <input id="basePD" type="number" step="0.05" value="0.20"></label>
+      <button class="btn" id="run">Run simulation</button>
+      <span class="small muted" id="status"></span>
+    </div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid g2">
+    <div class="card">
+      <h2>Five-year credit loss across macro paths</h2>
+      <div class="sub">Each bar counts simulated economies. Lines: expected loss and the 99th percentile</div>
+      <div id="lossHist" class="chart"></div>
+    </div>
+    <div class="card">
+      <h2>Cumulative default rate</h2>
+      <div class="sub">Share of starting balance defaulted. Median path with 5th–95th percentile band</div>
+      <div id="defFan" class="chart"></div>
+    </div>
+  </div>
+
+  <div class="grid g3" style="margin-top:16px">
+    <div class="card">
+      <h2>Bank Rate paths</h2>
+      <div class="sub">Vasicek model calibrated to history, plus the scenario shock</div>
+      <div id="rateFan" class="chart short"></div>
+    </div>
+    <div class="card">
+      <h2>London house prices</h2>
+      <div class="sub">Index, today = 100</div>
+      <div id="hpiFan" class="chart short"></div>
+    </div>
+    <div class="card">
+      <h2>Payment shock at refix</h2>
+      <div class="sub">Change in monthly payment for loans refixing in the next 24 months (one path)</div>
+      <div id="shockHist" class="chart short"></div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h2>Risk by segment</h2>
+      <div class="controls"><div class="seg" id="segBy"><button data-k="ltvBand" class="on">Current LTV</button><button data-k="dstiBand">DSTI</button><button data-k="origYear">Vintage</button><button data-k="borough">Borough</button></div></div>
+      <div id="segTable" class="scroll-y"></div>
+    </div>
+    <div class="card">
+      <h2>Five-year PD by current LTV and DSTI</h2>
+      <div class="sub">Average simulated probability of default per loan</div>
+      <div id="heat" class="chart"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <details>
+      <summary>Method, calibration and assumptions</summary>
+      <div class="grid g2 small" style="margin-top:10px">
+        <div>
+          <p><b>Book.</b> Borrowers are drawn around the income set above (log-normal spread), buying in boroughs in proportion to
+            recent sales. Each loan starts 0–5 years ago at that month's borough price (UK HPI) and Bank of England quoted
+            2-year fixed rate for its LTV band, with loan ≤ 4.5× income. Loans refix every 2 or 5 years.</p>
+          <p><b>Macro paths.</b> Bank Rate follows a Vasicek process fitted by OLS to the monthly Bank Rate history; house
+            prices follow a log-normal walk with drift and volatility from the last ten years of the London UK HPI, and
+            each borough moves with its own beta to London plus idiosyncratic noise. Recessions arrive as a Poisson
+            process, last 18 months, multiply default hazards and cut house-price drift.</p>
+        </div>
+        <div>
+          <p><b>Defaults.</b> Monthly hazard = base PD × exp(β<sub>DSTI</sub>·(DSTI − 30%)/10%) × exp(β<sub>LTV</sub>·max(0, LTV − 90%)/10%) × recession multiplier.
+            At refix the rate resets to Bank Rate plus the current market spread for the loan's LTV band; borrowers in negative
+            equity are stuck on the standard variable rate. Loss given default = balance − house value × (1 − forced-sale discount − sale costs), less cures.</p>
+          <div class="kv" id="paramKv"></div>
+        </div>
+      </div>
+      <p class="note">The base PD, hazard slopes, cure rate and attrition are assumptions chosen to be in a plausible range for
+        UK prime mortgages. They are not estimated from loan-level default data, which is not public.</p>
+    </details>
+  </div>
+</main>
+<footer id="foot"></footer>
+<script>
+MI.chrome("bank.html", LH_PAGES, LH_BRAND);
+const f = MI.fmt;
+(async () => {
+  const [meta, areas, series, rates, risk] = await Promise.all(["meta.json", "boroughs.json", "hpi_series.json", "rates.json", "risk_params.json"].map(MI.loadJSON));
+  MI.seedBanner(meta, document.getElementById("banner"));
+  const sel = document.getElementById("scenario");
+  sel.innerHTML = Object.entries(CreditRisk.SCENARIOS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
+  let profile = null;
+  try { profile = JSON.parse(localStorage.getItem("lh-customer-profile") || "null"); } catch { /* */ }
+  document.getElementById("income").value = profile?.income || 80000;
+
+  const P = () => ({
+    rates: risk.rates, boroughs: risk.boroughs, basePD: (+document.getElementById("basePD").value || 0.2) / 100,
+    rateTarget: risk.rates.vasicek_b, hpiDrift: Math.min(0.04, Math.max(-0.02, risk.london_mu)), hpiSigma: Math.max(0.03, risk.london_sigma),
+    recessionRate: 0.10, recessionMult: 2.5, bDsti: 0.55, bLtv: 0.35, forcedSale: 0.20, saleCosts: 0.05, cure: 0.4,
+    refixAttrition: 0.25, monthlyAttrition: 0.003, incomeGrowth: 0.03,
+  });
+  const params = P();
+  document.getElementById("paramKv").innerHTML = [
+    ["Vasicek speed a / long-run b / σ", `${risk.rates.vasicek_a.toFixed(3)} / ${f.pct(risk.rates.vasicek_b, 2)} / ${f.pct(risk.rates.vasicek_sigma, 2)}`],
+    ["Bank Rate now", f.pct(risk.rates.bank_rate, 2)], ["Spread 2y fix, 75% / 90% LTV", `${f.pct(risk.rates.spread_2y75, 2)} / ${f.pct(risk.rates.spread_2y90, 2)}`],
+    ["London HPI drift / volatility used", `${f.pct(params.hpiDrift)} / ${f.pct(params.hpiSigma)} a year`], ["Recessions", "0.10 a year, 18 months, hazard ×2.5"],
+    ["β DSTI / β LTV", "0.55 / 0.35"], ["Forced-sale discount + costs", "20% + 5%"], ["Cure rate", "40%"],
+    ["Attrition", "25% at refix, 0.3% a month"],
+  ].map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("");
+
+  let segRows = null, segKey = "ltvBand", segTable;
+  function run() {
+    document.getElementById("status").textContent = "Running…";
+    setTimeout(() => {
+      const t0 = performance.now();
+      const N = +document.getElementById("N").value, paths = +document.getElementById("paths").value, H = 60;
+      const loans = CreditRisk.buildBook({ areas, series, rates, N, income: +document.getElementById("income").value, mix: document.getElementById("mix").value, seed: 42 });
+      const res = CreditRisk.simulate({ loans, params: P(), scenario: sel.value, paths, H, seed: 7, areas });
+      render(loans, res, paths, H);
+      document.getElementById("status").textContent = `${N.toLocaleString()} loans × ${paths} paths × ${H} months in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+    }, 20);
+  }
+
+  function render(loans, res, paths, H) {
+    const Q = CreditRisk.quantile, mean = CreditRisk.mean;
+    const el = mean(res.lossPaths), var99 = Q(res.lossPaths, 0.99);
+    const tail = [...res.lossPaths].filter((x) => x >= var99); const es = mean(tail.length ? tail : [var99]);
+    const ltvNow = loans.reduce((s, l) => s + l.bal, 0) / loans.reduce((s, l) => s + l.value, 0);
+    const dstiMed = Q(loans.map((l) => l.pmt / (Afford.takeHome(l.income, 0.05).net / 12)), 0.5);
+    document.getElementById("tiles").innerHTML = [
+      MI.tile("Exposure", f.gbpk(res.ead0), `${loans.length.toLocaleString()} loans, avg ${f.gbpk(res.ead0 / loans.length)}`),
+      MI.tile("Indexed LTV (book)", f.pct(ltvNow), `${f.pct(loans.filter((l) => l.bal / l.value > 0.9).length / loans.length, 0)} of loans above 90%`),
+      MI.tile("Median DSTI", f.pct(dstiMed, 0), "payment / take-home pay"),
+      MI.tile("5-year default rate", f.pct(mean(res.defPaths), 2), `95th pct ${f.pct(Q(res.defPaths, 0.95), 2)}`),
+      MI.tile("Expected loss, 5y", f.gbpk(el), `${f.pct(el / res.ead0, 2)} of exposure`),
+      MI.tile("99% loss / ES", `${f.gbpk(var99)}`, `ES ${f.gbpk(es)} · unexpected ${f.gbpk(var99 - el)}`, "down"),
+    ].join("");
+
+    MI.plot("lossHist", [{ x: Array.from(res.lossPaths), type: "histogram", nbinsx: 40, marker: { color: MI.series(1), line: { color: MI.css("--surface-1"), width: 1 } }, hovertemplate: "Loss £%{x:,.0f}: %{y} paths<extra></extra>" }],
+      { xaxis: { tickprefix: "£", tickformat: "~s", title: { text: "Five-year loss" } }, yaxis: { title: { text: "Paths" } }, bargap: 0.05, margin: { l: 50, r: 10, t: 24, b: 44 }, showlegend: false,
+        shapes: [el, var99].map((x, i) => ({ type: "line", x0: x, x1: x, yref: "paper", y0: 0, y1: 1, line: { color: i ? MI.css("--critical") : MI.css("--text-primary"), width: 2, dash: i ? "dot" : "solid" } })),
+        annotations: [["Expected", el], ["99%", var99]].map(([t, x]) => ({ x, yref: "paper", y: 1.06, text: t, showarrow: false, font: { size: 11, color: MI.css("--text-primary") } })) });
+
+    const months = Array.from({ length: H }, (_, i) => i + 1);
+    const fan = (arrs, scale = 1) => ({ p5: arrs.map((a) => Q(a, 0.05) * scale), p50: arrs.map((a) => Q(a, 0.5) * scale), p95: arrs.map((a) => Q(a, 0.95) * scale) });
+    const fanTraces = (F, color, fmtH) => [
+      { x: months, y: F.p95, type: "scatter", mode: "lines", line: { width: 0 }, hoverinfo: "skip", showlegend: false },
+      { x: months, y: F.p5, type: "scatter", mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: color + "33", hoverinfo: "skip", showlegend: false },
+      { x: months, y: F.p50, type: "scatter", mode: "lines", line: { color, width: 2 }, name: "Median", customdata: months.map((_, i) => [F.p5[i], F.p95[i]]), hovertemplate: `Month %{x}<br>Median ${fmtH}<br>5–95%: %{customdata[0]:.2f} – %{customdata[1]:.2f}<extra></extra>` },
+    ];
+    const ax = { xaxis: { title: { text: "Months ahead" } }, margin: { l: 50, r: 10, t: 10, b: 44 }, showlegend: false };
+    MI.plot("defFan", fanTraces(fan(res.cumDef, 100), MI.series(2), "%{y:.2f}%"), { ...ax, yaxis: { ticksuffix: "%" } });
+    MI.plot("rateFan", fanTraces(fan(res.bankPaths, 100), MI.series(1), "%{y:.2f}%"), { ...ax, yaxis: { ticksuffix: "%" } });
+    MI.plot("hpiFan", fanTraces(fan(res.hpiPaths, 100), MI.series(3), "%{y:.1f}"), ax);
+    MI.plot("shockHist", [{ x: res.shockPct, type: "histogram", nbinsx: 30, marker: { color: MI.series(7), line: { color: MI.css("--surface-1"), width: 1 } }, hovertemplate: "%{x:+.0%}: %{y} loans<extra></extra>" }],
+      { xaxis: { tickformat: "+.0%", title: { text: "Payment change" } }, margin: { l: 44, r: 10, t: 10, b: 44 }, bargap: 0.05 });
+
+    // segments
+    const band = (v, cuts, labels) => labels[cuts.findIndex((c) => v <= c)] ?? labels.at(-1);
+    const rows = loans.map((l, i) => {
+      const ltv = l.bal / l.value, dsti = l.pmt / (Afford.takeHome(l.income, 0.05).net / 12);
+      return { ...l, ltv, dsti, pd: res.loanPD[i], el: res.loanEL[i],
+        ltvBand: band(ltv, [0.5, 0.6, 0.7, 0.8, 0.9, 1, 9], ["≤50%", "50–60%", "60–70%", "70–80%", "80–90%", "90–100%", ">100%"]),
+        dstiBand: band(dsti, [0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 9], ["≤20%", "20–25%", "25–30%", "30–35%", "35–40%", "40–50%", ">50%"]) };
+    });
+    segRows = rows;
+    drawSeg();
+    const lb = ["≤50%", "50–60%", "60–70%", "70–80%", "80–90%", "90–100%", ">100%"], db = ["≤20%", "20–25%", "25–30%", "30–35%", "35–40%", "40–50%", ">50%"];
+    const z = db.map((d) => lb.map((l) => { const g = rows.filter((r) => r.ltvBand === l && r.dstiBand === d); return g.length >= 5 ? mean(g.map((r) => r.pd)) : null; }));
+    const cnt = db.map((d) => lb.map((l) => rows.filter((r) => r.ltvBand === l && r.dstiBand === d).length));
+    MI.plot("heat", [{ type: "heatmap", x: lb, y: db, z, customdata: cnt, colorscale: [[0, "#cce3fd"], [0.5, "#519ced"], [1, "#0e3d7e"]], xgap: 2, ygap: 2,
+      hovertemplate: "LTV %{x}, DSTI %{y}<br>5y PD %{z:.2%}<br>%{customdata} loans<extra></extra>", colorbar: { tickformat: ".1%", thickness: 10, outlinewidth: 0 } }],
+      { xaxis: { title: { text: "Current LTV" } }, yaxis: { title: { text: "DSTI" } }, margin: { l: 70, r: 10, t: 10, b: 44 } });
+  }
+
+  function drawSeg() {
+    if (!segRows) return;
+    const groups = {};
+    segRows.forEach((r) => { const k = r[segKey]; (groups[k] ??= []).push(r); });
+    const out = Object.entries(groups).map(([k, g]) => {
+      const exp = g.reduce((s, r) => s + r.bal, 0);
+      return { seg: k, loans: g.length, exposure: exp, ltv: g.reduce((s, r) => s + r.bal, 0) / g.reduce((s, r) => s + r.value, 0),
+        dsti: g.reduce((s, r) => s + r.dsti, 0) / g.length, pd: g.reduce((s, r) => s + r.pd * r.bal, 0) / exp, el: g.reduce((s, r) => s + r.el, 0) };
+    });
+    out.forEach((r) => { r.elr = r.el / r.exposure; });
+    const cols = [{ key: "seg", label: { ltvBand: "Current LTV", dstiBand: "DSTI", origYear: "Vintage", borough: "Borough" }[segKey] },
+      { key: "loans", label: "Loans", num: true, fmt: (v) => f.num(v) }, { key: "exposure", label: "Exposure", num: true, fmt: f.gbpk },
+      { key: "ltv", label: "LTV", num: true, fmt: (v) => f.pct(v, 0) }, { key: "dsti", label: "DSTI", num: true, fmt: (v) => f.pct(v, 0) },
+      { key: "pd", label: "5y PD", num: true, fmt: (v) => f.pct(v, 2) }, { key: "el", label: "Exp. loss", num: true, fmt: f.gbpk },
+      { key: "elr", label: "Loss rate", num: true, fmt: (v) => f.pct(v, 2) }];
+    segTable = MI.table(document.getElementById("segTable"), out, cols, { sortKey: segKey === "borough" ? "el" : "seg", sortDir: segKey === "borough" ? -1 : 1, pageSize: 0, defaultDesc: ["loans", "exposure", "pd", "el", "elr"] });
+  }
+  document.querySelectorAll("#segBy button").forEach((b) => b.onclick = () => {
+    document.querySelectorAll("#segBy button").forEach((x) => x.classList.toggle("on", x === b)); segKey = b.dataset.k; drawSeg();
+  });
+  document.getElementById("run").onclick = run;
+  sel.onchange = run; document.getElementById("mix").onchange = run;
+  addEventListener("themechange", run);
+  run();
+  document.getElementById("foot").innerHTML = `Calibrated to data built ${meta.built_utc} UTC · Illustrative model of a hypothetical lender; not a regulatory capital calculation.`;
+})();
+</script>
+</body>
+</html>
