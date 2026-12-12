@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Real estate · London Housing MI</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231b64be%22/%3E%3Ctext x=%2216%22 y=%2221%22 font-size=%2213%22 font-family=%22Arial%22 font-weight=%22bold%22 fill=%22white%22 text-anchor=%22middle%22%3ELH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/style.css">
+<script src="assets/vendor/plotly.min.js"></script>
+<script src="assets/js/common.js"></script>
+</head>
+<body>
+<main>
+  <div id="banner"></div>
+  <div class="page-head">
+    <div>
+      <h1>Real estate: map of opportunities</h1>
+      <p class="muted">Where are prices below their long-run trend, which months are seasonally cheap, and which recent sales
+        went for well below comparable homes? Click a borough on the map to drill in.</p>
+    </div>
+  </div>
+
+  <div class="grid g-wide">
+    <div class="card">
+      <h2>London boroughs</h2>
+      <div class="controls">
+        <label class="field">Colour boroughs by
+          <select id="metric">
+            <option value="trend_gap">Gap to 20-year price trend</option>
+            <option value="chg_12m">Price change, 12 months</option>
+            <option value="from_peak">Distance from 5-year peak</option>
+            <option value="cagr_5y">Annual growth, 5 years</option>
+            <option value="share_10pct_below">Share of sales ≥10% below model</option>
+            <option value="price">Average price</option>
+            <option value="flat_price">Average flat price</option>
+          </select>
+        </label>
+      </div>
+      <div id="map" class="chart tall"></div>
+      <p class="note" id="metricNote"></p>
+    </div>
+    <div class="card">
+      <h2><span id="bName">Borough</span><span class="small muted" id="bMonth"></span></h2>
+      <div class="tiles" id="bTiles" style="grid-template-columns:repeat(2,1fr)"></div>
+      <div class="sub">Average price vs fitted 20-year log-linear trend</div>
+      <div id="trendChart" class="chart short"></div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h2>Seasonality <span class="small muted" id="seasonName"></span></h2>
+      <div class="sub">Typical price deviation by calendar month, last 15 years (classical decomposition on log prices)</div>
+      <div id="seasonChart" class="chart short"></div>
+    </div>
+    <div class="card">
+      <h2>Momentum vs valuation</h2>
+      <div class="sub">Each dot is a borough. Bottom-left: below long-run trend and still falling</div>
+      <div id="quadChart" class="chart short"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Postcode districts <span class="small muted">last 12 months of sales</span></h2>
+    <div class="controls">
+      <label class="field">Borough <select id="dBorough"><option value="">All boroughs</option></select></label>
+    </div>
+    <div id="districtTable"></div>
+    <p class="note">Median residual: the typical gap between what homes in the district sold for and what the pricing model
+      expected for comparable homes. Districts with fewer than 15 sales are hidden.</p>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Screened sales: sold ≥15% below the model <span class="small muted" id="oppCount"></span></h2>
+    <div class="controls">
+      <label class="field">Borough <select id="oBorough"><option value="">All boroughs</option></select></label>
+      <label class="field">Type <select id="oType"><option value="">All</option><option value="F">Flat</option><option value="T">Terraced</option><option value="S">Semi-detached</option><option value="D">Detached</option></select></label>
+      <label class="field">Max price today (£) <input id="oMax" type="number" step="25000" placeholder="any"></label>
+      <label class="field">Min discount <select id="oDisc"><option value="0.15">15%</option><option value="0.2">20%</option><option value="0.25">25%</option><option value="0.3">30%</option></select></label>
+    </div>
+    <div id="oppTable"></div>
+    <p class="note"><b>How to read this:</b> these are completed sales, not homes for sale. Price Paid Data has no floor area,
+      bedrooms or condition, so a large discount often means a smaller or run-down home. Use the list to find streets and
+      segments that trade cheaply, then check live listings and floor areas (EPC register) before drawing conclusions.
+      "Price today" indexes the sale price to the latest UK HPI month.</p>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <details>
+      <summary>Pricing model: method and accuracy</summary>
+      <div class="grid g2" style="margin-top:12px">
+        <div class="small">
+          <p>Every sale is first indexed to today's money with its borough's UK HPI, which removes the market trend. A
+            gradient-boosted tree model (scikit-learn <code>HistGradientBoostingRegressor</code>) then predicts the log
+            indexed price from property type, new build, tenure, flat/unit number, borough, and the typical premium or
+            discount of the postcode district, postcode sector and street (smoothed target encoding).</p>
+          <p>All scores are <b>out-of-fold</b>: each sale is valued by a model trained without it (5 folds, with nested
+            folds for the encodings), so the residuals are not flattered by memorisation.</p>
+          <div class="kv" id="modelKv"></div>
+        </div>
+        <div><div class="sub">Permutation importance (increase in absolute error when a feature is shuffled)</div>
+          <div id="impChart" class="chart short"></div></div>
+      </div>
+    </details>
+  </div>
+</main>
+<footer id="foot"></footer>
+<script>
+MI.chrome("real-estate.html", LH_PAGES, LH_BRAND);
+const f = MI.fmt;
+const TYPES = { F: "Flat", T: "Terraced", S: "Semi-detached", D: "Detached" };
+const METRICS = {
+  trend_gap: { label: "Gap to trend", fmt: f.spct, div: true, note: "Latest average price vs a log-linear trend fitted over 20 years. Negative (blue) = below the long-run path." },
+  chg_12m: { label: "12-month change", fmt: f.spct, div: true, note: "UK HPI average price, latest month vs a year earlier." },
+  from_peak: { label: "From 5y peak", fmt: f.spct, div: true, note: "Latest average price vs the highest month in the last five years." },
+  cagr_5y: { label: "5y annual growth", fmt: f.spct, div: true, note: "Compound annual growth of the average price over five years." },
+  share_10pct_below: { label: "Sales ≥10% below model", fmt: (v) => f.pct(v, 0), div: false, note: "Share of the last 12 months of sales that sold at least 10% below the pricing model." },
+  price: { label: "Average price", fmt: f.gbpk, div: false, note: "UK HPI average price, latest month." },
+  flat_price: { label: "Average flat price", fmt: f.gbpk, div: false, note: "UK HPI average flat/maisonette price, latest month." },
+};
+let state = { borough: null };
+
+(async () => {
+  const [meta, areas, series, districts, opps, model, geo] = await Promise.all(
+    ["meta.json", "boroughs.json", "hpi_series.json", "districts.json", "opportunities.json", "model.json", "london_boroughs.geojson"].map(MI.loadJSON));
+  MI.seedBanner(meta, document.getElementById("banner"));
+  const byName = Object.fromEntries(areas.map((a) => [a.borough, a]));
+  state.borough = [...areas].sort((a, b) => a.trend_gap - b.trend_gap)[0].borough;
+
+  const boroughOpts = areas.map((a) => a.borough).sort().map((b) => `<option>${b}</option>`).join("");
+  document.getElementById("dBorough").insertAdjacentHTML("beforeend", boroughOpts);
+  document.getElementById("oBorough").insertAdjacentHTML("beforeend", boroughOpts);
+
+  const dark = () => document.documentElement.dataset.theme === "dark";
+  function seqScale() { return dark() ? [[0, "#0e3d7e"], [0.5, "#2370cd"], [1, "#9dc8f7"]] : [[0, "#cce3fd"], [0.5, "#519ced"], [1, "#0e3d7e"]]; }
+  function divScale() { return [[0, MI.css("--div-neg")], [0.5, MI.css("--div-mid")], [1, MI.css("--div-pos")]]; }
+
+  // Map drawn as filled polygons on plain axes: no map tiles or external topojson needed.
+  const K = Math.cos(51.5 * Math.PI / 180);
+  const shapes = geo.features.map((ft) => {
+    const polys = ft.geometry.type === "Polygon" ? [ft.geometry.coordinates] : ft.geometry.coordinates;
+    const x = [], y = [];
+    polys.forEach((poly) => { poly[0].forEach(([lo, la]) => { x.push(lo * K); y.push(la); }); x.push(null); y.push(null); });
+    return { name: ft.properties.name, x, y };
+  });
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const mixc = (a, b, t) => { const A = hex(a), B = hex(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",")})`; };
+  const colorAt = (stops, t) => { t = Math.max(0, Math.min(1, t)); for (let i = 1; i < stops.length; i++) if (t <= stops[i][0]) return mixc(stops[i - 1][1], stops[i][1], (t - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0])); return stops.at(-1)[1]; };
+
+  function drawMap() {
+    const key = document.getElementById("metric").value, m = METRICS[key];
+    const vals = areas.map((a) => a[key]).filter((v) => v != null);
+    const lim = Math.max(...vals.map(Math.abs)), lo = Math.min(...vals), hi = Math.max(...vals);
+    const stops = m.div ? divScale() : seqScale();
+    const tOf = (v) => (m.div ? (v / lim + 1) / 2 : (v - lo) / (hi - lo || 1));
+    document.getElementById("metricNote").textContent = m.note;
+    const traces = shapes.map((sh) => {
+      const a = byName[sh.name], v = a ? a[key] : null, sel = sh.name === state.borough;
+      return { x: sh.x, y: sh.y, type: "scatter", mode: "lines", fill: "toself", hoveron: "fills",
+        fillcolor: v == null ? MI.css("--surface-2") : colorAt(stops, tOf(v)),
+        line: { color: sel ? MI.css("--text-primary") : MI.css("--surface-1"), width: sel ? 2.5 : 1 },
+        name: sh.name, text: a ? `<b>${sh.name}</b><br>${m.label}: ${m.fmt(v)}<br>Avg price ${f.gbpk(a.price)} · 12m ${f.spct(a.chg_12m)}` : sh.name,
+        hoverinfo: "text", showlegend: false };
+    });
+    // invisible trace that carries the colour bar
+    traces.push({ x: [null], y: [null], type: "scatter", mode: "markers", hoverinfo: "skip", showlegend: false,
+      marker: { color: [m.div ? -lim : lo], cmin: m.div ? -lim : lo, cmax: m.div ? lim : hi, colorscale: stops, showscale: true,
+        colorbar: { thickness: 10, len: 0.7, tickformat: m.div || key === "share_10pct_below" ? ".0%" : "~s", tickprefix: key.includes("price") ? "£" : "", outlinewidth: 0, tickfont: { color: MI.css("--text-secondary") } } } });
+    // move the selected borough to the top so its outline is not hidden
+    const si = traces.findIndex((t) => t.name === state.borough); if (si >= 0) traces.push(traces.splice(si, 1)[0]);
+    MI.plot("map", traces, { margin: { l: 0, r: 0, t: 0, b: 0 }, hovermode: "closest", dragmode: false,
+      xaxis: { visible: false, fixedrange: true }, yaxis: { visible: false, scaleanchor: "x", fixedrange: true } });
+    const el = document.getElementById("map");
+    el.removeAllListeners?.("plotly_click");
+    el.on("plotly_click", (e) => { const t = e.points[0] && e.points[0].data; if (t && byName[t.name]) selectBorough(t.name); });
+  }
+
+  function drawBorough() {
+    const a = byName[state.borough], s = series[state.borough];
+    document.getElementById("bName").textContent = a.borough;
+    document.getElementById("seasonName").textContent = a.borough;
+    document.getElementById("bMonth").textContent = f.month(s.dates.at(-1));
+    document.getElementById("bTiles").innerHTML = [
+      MI.tile("Average price", f.gbp(a.price), `flats ${f.gbp(a.flat_price)}`),
+      MI.tile("12-month change", f.spct(a.chg_12m), `3m ${f.spct(a.chg_3m)}`, a.chg_12m < 0 ? "down" : "up"),
+      MI.tile("Gap to 20y trend", f.spct(a.trend_gap), `from 5y peak ${f.spct(a.from_peak)}`),
+      MI.tile("Sales scored (12m)", f.num(a.sales_12m), `${f.pct(a.share_10pct_below, 0)} sold ≥10% below model`),
+    ].join("");
+    const start = s.dates.indexOf(s.trend_start);
+    const tDates = s.trend_start ? s.dates.slice(Math.max(0, start)) : [];
+    MI.plot("trendChart", [
+      { x: s.dates, y: s.price, name: "Average price", type: "scatter", mode: "lines", line: { color: MI.series(1), width: 2 }, hovertemplate: "£%{y:,.0f}" },
+      { x: tDates, y: s.trend.slice(-tDates.length), name: "20y trend", type: "scatter", mode: "lines", line: { color: MI.css("--text-secondary"), width: 1.5, dash: "dot" }, hovertemplate: "£%{y:,.0f}" },
+    ], { hovermode: "x unified", yaxis: { tickprefix: "£", tickformat: "~s" }, margin: { l: 50, r: 10, t: 24, b: 30 } });
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    MI.plot("seasonChart", [{
+      x: months, y: a.seasonality.map((v) => v / 100), type: "bar",
+      marker: { color: a.seasonality.map((v) => (v < 0 ? MI.css("--div-neg") : MI.css("--div-pos"))) },
+      hovertemplate: "%{x}: %{y:+.2%} vs trend<extra></extra>",
+    }], { yaxis: { tickformat: "+.1%" }, margin: { l: 50, r: 10, t: 10, b: 30 }, bargap: 0.35 });
+  }
+
+  function drawQuad() {
+    MI.plot("quadChart", [{
+      x: areas.map((a) => a.trend_gap), y: areas.map((a) => a.chg_12m), text: areas.map((a) => a.borough),
+      type: "scatter", mode: "markers",
+      marker: { size: areas.map((a) => (a.borough === state.borough ? 14 : 9)), color: areas.map((a) => (a.borough === state.borough ? MI.series(2) : MI.series(1))), line: { color: MI.css("--surface-1"), width: 2 } },
+      hovertemplate: "<b>%{text}</b><br>Gap to trend %{x:+.1%}<br>12m change %{y:+.1%}<extra></extra>",
+    }], {
+      xaxis: { title: { text: "Gap to 20-year trend" }, tickformat: "+.0%", zeroline: true, zerolinecolor: MI.css("--border") },
+      yaxis: { title: { text: "12-month change" }, tickformat: "+.0%", zeroline: true, zerolinecolor: MI.css("--border") },
+      margin: { l: 60, r: 10, t: 10, b: 46 }, showlegend: false,
+    });
+    const q = document.getElementById("quadChart"); q.removeAllListeners?.("plotly_click");
+    q.on("plotly_click", (e) => selectBorough(e.points[0].text));
+  }
+
+  const dTable = MI.table(document.getElementById("districtTable"), districts, [
+    { key: "district", label: "District" }, { key: "borough", label: "Borough" },
+    { key: "sales_12m", label: "Sales", num: true, fmt: (v) => f.num(v) },
+    { key: "median_price", label: "Median price", num: true, fmt: f.gbp },
+    { key: "median_flat", label: "Median flat", num: true, fmt: f.gbp },
+    { key: "median_house", label: "Median house", num: true, fmt: f.gbp },
+    { key: "flat_share", label: "Flats", num: true, fmt: (v) => f.pct(v, 0) },
+    { key: "median_residual", label: "Median residual", num: true, fmt: (v) => f.spct(Math.exp(v) - 1), title: "Typical gap to model value" },
+    { key: "share_10pct_below", label: "≥10% below", num: true, fmt: (v) => f.pct(v, 0) },
+  ], { sortKey: "median_residual", pageSize: 12, defaultDesc: ["sales_12m", "median_price", "share_10pct_below"] });
+  document.getElementById("dBorough").onchange = (e) => dTable.update(districts.filter((d) => !e.target.value || d.borough === e.target.value));
+
+  const oTable = MI.table(document.getElementById("oppTable"), opps, [
+    { key: "date", label: "Sold" }, { key: "postcode", label: "Postcode" }, { key: "street", label: "Street" },
+    { key: "borough", label: "Borough" }, { key: "type", label: "Type", fmt: (v, r) => `${TYPES[v]}${r.new ? " (new)" : ""}` },
+    { key: "tenure", label: "Tenure", fmt: (v) => (v === "L" ? "Leasehold" : "Freehold") },
+    { key: "price", label: "Sold for", num: true, fmt: f.gbp },
+    { key: "indexed", label: "Price today", num: true, fmt: f.gbp },
+    { key: "model", label: "Model value", num: true, fmt: f.gbp },
+    { key: "discount", label: "vs model", num: true, fmt: (v) => `<span class="down">${f.spct(v)}</span>` },
+  ], { sortKey: "discount", pageSize: 12, defaultDesc: ["price", "indexed", "model", "date"] });
+  function filterOpps() {
+    const b = document.getElementById("oBorough").value, t = document.getElementById("oType").value;
+    const mx = +document.getElementById("oMax").value || Infinity, d = +document.getElementById("oDisc").value;
+    const rows = opps.filter((o) => (!b || o.borough === b) && (!t || o.type === t) && o.indexed <= mx && o.discount <= -d);
+    document.getElementById("oppCount").textContent = `${rows.length} of ${opps.length}`;
+    oTable.update(rows);
+  }
+  ["oBorough", "oType", "oMax", "oDisc"].forEach((id) => document.getElementById(id).addEventListener("input", filterOpps));
+  filterOpps();
+
+  document.getElementById("modelKv").innerHTML = [
+    ["Sales scored", f.num(model.n_sales)], ["Median absolute error", f.pct(model.mdape)],
+    ["Within 10% of sale price", f.pct(model.within_10pct, 0)], ["Within 20%", f.pct(model.within_20pct, 0)],
+    ["R² (log price)", model.r2_log.toFixed(3)],
+    ["Baseline error: borough × type median", f.pct(model.baseline_mdape)],
+    ...Object.entries(model.mdape_by_type).map(([k, v]) => [`Error, ${TYPES[k].toLowerCase()}s`, f.pct(v)]),
+  ].map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("");
+  const drawImp = () => {
+    const imp = [...model.importance].filter((d) => d.importance > 0).reverse();
+    MI.plot("impChart", [{ y: imp.map((d) => d.feature), x: imp.map((d) => d.importance), type: "bar", orientation: "h", marker: { color: MI.series(1) }, hovertemplate: "%{y}: %{x:.4f}<extra></extra>" }],
+      { margin: { l: 170, r: 10, t: 6, b: 30 }, xaxis: { title: { text: "MAE increase (log price)" } } });
+  };
+
+  function selectBorough(b) {
+    state.borough = b;
+    drawMap(); drawBorough(); drawQuad();
+    document.getElementById("dBorough").value = b; dTable.update(districts.filter((d) => d.borough === b));
+  }
+  document.getElementById("metric").onchange = drawMap;
+  const drawAll = () => { drawMap(); drawBorough(); drawQuad(); drawImp(); };
+  drawAll(); addEventListener("themechange", drawAll);
+  document.querySelector("details").addEventListener("toggle", () => window.dispatchEvent(new Event("resize")));
+  document.getElementById("foot").innerHTML = `Data built ${meta.built_utc} UTC · ${meta.attribution.join(" · ")}`;
+})();
+</script>
+</body>
+</html>

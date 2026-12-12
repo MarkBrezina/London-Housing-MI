@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer · London Housing MI</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231b64be%22/%3E%3Ctext x=%2216%22 y=%2221%22 font-size=%2213%22 font-family=%22Arial%22 font-weight=%22bold%22 fill=%22white%22 text-anchor=%22middle%22%3ELH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/style.css">
+<script src="assets/vendor/plotly.min.js"></script>
+<script src="assets/js/common.js"></script>
+<script src="assets/js/afford.js"></script>
+</head>
+<body>
+<main>
+  <div id="banner"></div>
+  <div class="page-head">
+    <div>
+      <h1>Customer: budget and affordability</h1>
+      <p class="muted">One household: income, deposit, bills and credit commitments. The page works out take-home pay
+        (England, 2026/27), how much a lender might lend, the highest price that works, and which screened sales
+        fit. Every input is editable and saved in this browser only.</p>
+    </div>
+    <button class="btn ghost" id="reset">Reset to example</button>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid g-side">
+    <div class="card">
+      <h2>Household</h2>
+      <div class="controls" style="flex-direction:column;align-items:stretch">
+        <label class="field">Gross salary, applicant 1 (£/yr) <input id="gross1" type="number" step="1000"></label>
+        <label class="field">Gross salary, applicant 2 (£/yr, 0 if none) <input id="gross2" type="number" step="1000"></label>
+        <label class="field">Cash deposit available (£) <input id="deposit" type="number" step="1000"></label>
+        <div class="grid g2" style="gap:10px">
+          <label class="field">Pension (% of salary) <input id="pension" type="number" step="0.5" min="0" max="40"></label>
+          <label class="field">Student loan <select id="plan"><option value="none">None</option><option value="plan1">Plan 1</option><option value="plan2">Plan 2</option></select></label>
+        </div>
+        <label class="field"><span><input id="ftb" type="checkbox"> First-time buyer (stamp duty relief)</span></label>
+      </div>
+      <h2 style="margin-top:14px">Mortgage</h2>
+      <div class="grid g2" style="gap:10px">
+        <label class="field">Term (years) <input id="term" type="number" min="5" max="40"></label>
+        <label class="field">Income multiple <input id="lti" type="number" step="0.25" min="3" max="6.5"></label>
+        <label class="field">Stress-test rate (%) <input id="stress" type="number" step="0.25"></label>
+        <label class="field">Buying costs excl. stamp duty (£) <input id="fees" type="number" step="100"></label>
+      </div>
+      <p class="note">Rates follow the latest Bank of England quoted 2-year fixed rates by loan-to-value. Lender model:
+        loan ≤ income multiple × gross income, and the payment at the stress rate must fit in 85% of take-home pay
+        after essentials and credit commitments. Real lenders differ.</p>
+    </div>
+
+    <div class="grid" style="align-content:start">
+      <div class="card">
+        <h2>Monthly budget <span class="small muted">edit, add or remove lines</span></h2>
+        <div class="budget-row small muted" style="font-weight:600"><span>Item</span><span>£ / month</span><span>Type</span><span></span></div>
+        <div id="budget"></div>
+        <button class="btn ghost" id="addRow" style="margin-top:6px">+ Add line</button>
+        <p class="note"><b>Credit</b> (phone handset finance, car finance, cards) reduces what a lender will lend.
+          <b>Essential</b> lines are counted by the lender too. <b>Discretionary</b> and <b>saving</b> lines only change what is left each month.</p>
+      </div>
+      <div class="grid g2">
+        <div class="card">
+          <h2>Where the money goes <span class="small muted">at the maximum price</span></h2>
+          <div id="waterfall" class="chart"></div>
+        </div>
+        <div class="card">
+          <h2>What unlocks the most</h2>
+          <div class="sub">Extra maximum price if the line were removed</div>
+          <div id="levers" class="chart"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h2>Price you could pay, by deposit</h2>
+      <div class="sub">Holding everything else fixed. The marker is the current deposit</div>
+      <div id="depCurve" class="chart short"></div>
+    </div>
+    <div class="card">
+      <h2>Target home</h2>
+      <div class="controls">
+        <label class="field">Target price (£) <input id="target" type="number" step="5000"></label>
+        <label class="field">Extra monthly saving (£) <input id="extraSave" type="number" step="50" value="0"></label>
+      </div>
+      <div class="kv" id="targetKv"></div>
+    </div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <h2>Boroughs within reach</h2>
+      <div class="sub">Average flat and average home (UK HPI) against the maximum price</div>
+      <div id="boroughTable" class="scroll-y"></div>
+    </div>
+    <div class="card">
+      <h2>Screened sales that fit <span class="small muted" id="fitCount"></span></h2>
+      <div class="sub">Sold ≥15% below model, price indexed to today and at or below the maximum price</div>
+      <div id="fitTable"></div>
+    </div>
+  </div>
+</main>
+<footer id="foot"></footer>
+<script>
+MI.chrome("customer.html", LH_PAGES, LH_BRAND);
+const f = MI.fmt;
+const KEY = "lh-customer-v1";
+const DEFAULT_BUDGET = [
+  ["Council tax", 160, "essential"], ["Energy (gas & electricity)", 140, "essential"], ["Water", 45, "essential"],
+  ["Service charge & ground rent", 200, "essential"], ["Home & life insurance", 55, "essential"],
+  ["Groceries", 380, "essential"], ["TfL travel", 190, "essential"], ["Broadband", 35, "essential"],
+  ["Mobile plan (SIM)", 20, "essential"], ["Phone handset finance", 38, "credit"], ["Credit card repayment", 0, "credit"],
+  ["Car finance", 0, "credit"], ["Streaming & subscriptions", 35, "discretionary"], ["Gym", 45, "discretionary"],
+  ["Eating out & leisure", 250, "discretionary"], ["Clothing", 80, "discretionary"], ["Holidays (monthly set-aside)", 150, "discretionary"],
+  ["Savings & investing", 400, "saving"],
+].map(([name, amount, kind]) => ({ name, amount, kind }));
+const DEFAULTS = { gross1: 80000, gross2: 0, deposit: 30000, pension: 5, plan: "none", ftb: true, term: 30, lti: 4.5, stress: null, fees: 3500, target: null, budget: DEFAULT_BUDGET };
+
+let S;
+try { S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { S = { ...DEFAULTS }; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* storage unavailable */ } };
+
+(async () => {
+  const [meta, o, areas, opps] = await Promise.all(["meta.json", "overview.json", "boroughs.json", "opportunities.json"].map(MI.loadJSON));
+  MI.seedBanner(meta, document.getElementById("banner"));
+  const rateFor = (ltv) => (ltv <= 0.75 ? o.fix2y75 : ltv <= 0.9 ? o.fix2y90 : o.fix2y90 + 0.4) / 100;
+  if (S.stress == null) S.stress = Math.round((o.fix2y90 + 2) * 4) / 4;
+  if (S.target == null) S.target = Math.round((areas.reduce((s, a) => s + a.flat_price, 0) / areas.length) / 5000) * 5000;
+
+  const ids = ["gross1", "gross2", "deposit", "pension", "plan", "term", "lti", "stress", "fees", "target"];
+  ids.forEach((id) => { document.getElementById(id).value = S[id]; });
+  document.getElementById("ftb").checked = S.ftb;
+
+  const params = () => ({ gross1: +S.gross1, gross2: +S.gross2, pensionPct: S.pension / 100, plan1: S.plan, plan2: "none",
+    deposit: +S.deposit, ftb: S.ftb, stressRate: S.stress / 100, term: +S.term, lti: +S.lti, buffer: 0.85,
+    fees: +S.fees, minDepositPct: 0.05, budget: S.budget, rate: o.fix2y90 / 100 });
+
+  function renderBudget() {
+    document.getElementById("budget").innerHTML = S.budget.map((r, i) => `<div class="budget-row">
+      <input data-i="${i}" data-f="name" value="${r.name.replace(/"/g, "&quot;")}">
+      <input data-i="${i}" data-f="amount" type="number" step="5" value="${r.amount}">
+      <select data-i="${i}" data-f="kind">${["essential", "credit", "discretionary", "saving"].map((k) => `<option ${k === r.kind ? "selected" : ""}>${k}</option>`).join("")}</select>
+      <button data-del="${i}" title="Remove">×</button></div>`).join("");
+    document.querySelectorAll("#budget [data-f]").forEach((el) => el.addEventListener("input", (e) => {
+      const r = S.budget[+e.target.dataset.i]; const fld = e.target.dataset.f;
+      r[fld] = fld === "amount" ? +e.target.value : e.target.value; update();
+    }));
+    document.querySelectorAll("#budget [data-del]").forEach((b) => b.onclick = () => { S.budget.splice(+b.dataset.del, 1); renderBudget(); update(); });
+  }
+  document.getElementById("addRow").onclick = () => { S.budget.push({ name: "New item", amount: 0, kind: "discretionary" }); renderBudget(); update(); };
+  document.getElementById("reset").onclick = () => { try { localStorage.removeItem(KEY); } catch { /* */ } location.reload(); };
+  ids.forEach((id) => document.getElementById(id).addEventListener("input", (e) => { S[id] = e.target.type === "number" ? +e.target.value : e.target.value; update(); }));
+  document.getElementById("ftb").addEventListener("change", (e) => { S.ftb = e.target.checked; update(); });
+  document.getElementById("extraSave").addEventListener("input", update);
+
+  const boroughTable = MI.table(document.getElementById("boroughTable"), [], [
+    { key: "borough", label: "Borough" },
+    { key: "flat_price", label: "Avg flat", num: true, fmt: f.gbp },
+    { key: "flat_ok", label: "Flat?", fmt: (v) => (v ? `<span class="pill pass"><span class="dot"></span>Within reach</span>` : `<span class="pill fail"><span class="dot"></span>Above</span>`) },
+    { key: "flat_pmt", label: "Payment (flat)", num: true, fmt: (v) => (v ? f.gbp(v) : "–") },
+    { key: "price", label: "Avg home", num: true, fmt: f.gbp },
+    { key: "home_ok", label: "Home?", fmt: (v) => (v ? `<span class="pill pass"><span class="dot"></span>Yes</span>` : `<span class="pill fail"><span class="dot"></span>No</span>`) },
+  ], { sortKey: "flat_price", pageSize: 0 });
+  const fitTable = MI.table(document.getElementById("fitTable"), [], [
+    { key: "postcode", label: "Postcode" }, { key: "borough", label: "Borough" },
+    { key: "type", label: "Type", fmt: (v) => ({ F: "Flat", T: "Terraced", S: "Semi", D: "Detached" })[v] },
+    { key: "indexed", label: "Price today", num: true, fmt: f.gbp },
+    { key: "discount", label: "vs model", num: true, fmt: (v) => `<span class="down">${f.spct(v)}</span>` },
+    { key: "pmt", label: "Payment", num: true, fmt: f.gbp },
+  ], { sortKey: "discount", pageSize: 10 });
+
+  function update() {
+    save();
+    const p = params(), e = Afford.evaluate(p);
+    const at = Afford.atPrice(p, e.maxPrice, rateFor);
+    try { localStorage.setItem("lh-customer-profile", JSON.stringify({ income: p.gross1 + p.gross2, deposit: p.deposit, maxPrice: e.maxPrice, loan: at.loan, rate: at.rate, term: p.term })); } catch { /* */ }
+    const left = e.netMonthly - at.pmt - e.essentials - e.credit - e.discretionary - e.saving;
+    document.getElementById("tiles").innerHTML = [
+      MI.tile("Take-home pay", `${f.gbp(e.netMonthly)}/mo`, `tax ${f.gbp(e.a.tax + e.b.tax)} · NI ${f.gbp(e.a.ni + e.b.ni)} a year`),
+      MI.tile("Maximum mortgage", f.gbp(e.maxLoan), `limited by ${e.binding}`),
+      MI.tile("Maximum price", f.gbp(e.maxPrice), `stamp duty ${f.gbp(at.stamp)} · LTV ${f.pct(at.ltv, 0)}`),
+      MI.tile("Monthly payment", f.gbp(at.pmt), `at ${(at.rate * 100).toFixed(2)}%, ${p.term} years`),
+      MI.tile("Left each month", f.gbp(left), left < 0 ? "budget does not balance" : "after every budget line", left < 0 ? "down" : "up"),
+    ].join("");
+
+    const steps = [["Mortgage", -at.pmt], ["Essentials", -e.essentials], ["Credit", -e.credit], ["Lifestyle", -e.discretionary], ["Saving", -e.saving]];
+    MI.plot("waterfall", [{
+      type: "waterfall", orientation: "v", x: ["Pay", ...steps.map((s) => s[0]), "Left"],
+      measure: ["absolute", ...steps.map(() => "relative"), "total"], y: [e.netMonthly, ...steps.map((s) => s[1]), 0],
+      text: [e.netMonthly, ...steps.map((s) => s[1]), left].map((v) => f.gbp(v)), textposition: "outside", cliponaxis: false,
+      connector: { line: { color: MI.css("--border") } },
+      increasing: { marker: { color: MI.series(1) } }, decreasing: { marker: { color: MI.series(2) } }, totals: { marker: { color: left < 0 ? MI.css("--critical") : MI.series(3) } },
+      hovertemplate: "%{x}: %{text}<extra></extra>",
+    }], { yaxis: { tickprefix: "£", tickformat: ",.0f" }, xaxis: { tickangle: 0 }, margin: { l: 56, r: 10, t: 24, b: 30 }, showlegend: false });
+
+    const levers = S.budget.map((r, i) => {
+      if (!+r.amount || r.kind === "discretionary" || r.kind === "saving") return null;
+      const b2 = S.budget.filter((_, j) => j !== i);
+      return { name: r.name, gain: Afford.evaluate({ ...p, budget: b2 }).maxPrice - e.maxPrice, kind: r.kind };
+    }).filter((d) => d && d.gain > 0).sort((a, b) => a.gain - b.gain).slice(-8);
+    MI.plot("levers", levers.length ? [{
+      type: "bar", orientation: "h", y: levers.map((d) => d.name), x: levers.map((d) => d.gain),
+      marker: { color: levers.map((d) => (d.kind === "credit" ? MI.series(2) : MI.series(1))) },
+      text: levers.map((d) => `+${f.gbpk(d.gain)}`), textposition: "outside", cliponaxis: false,
+      hovertemplate: "%{y}: +£%{x:,.0f} maximum price<extra></extra>",
+    }] : [], { margin: { l: 170, r: 40, t: 6, b: 30 }, xaxis: { tickprefix: "£", tickformat: "~s", visible: levers.length > 0 }, yaxis: { visible: levers.length > 0 }, showlegend: false,
+      annotations: levers.length ? [] : [{ text: e.binding === "income multiple" ? "Income multiple is the binding limit:<br>cutting bills will not raise the loan" : "No lines to remove", showarrow: false, xref: "paper", yref: "paper", x: 0.5, y: 0.5, font: { color: MI.css("--text-secondary") } }] });
+
+    const deps = Array.from({ length: 31 }, (_, i) => 5000 + i * 5000);
+    MI.plot("depCurve", [
+      { x: deps, y: deps.map((d) => Afford.evaluate({ ...p, deposit: d }).maxPrice), type: "scatter", mode: "lines", name: "Maximum price", line: { color: MI.series(1), width: 2 }, hovertemplate: "Deposit £%{x:,.0f}: price £%{y:,.0f}<extra></extra>" },
+      { x: [p.deposit], y: [e.maxPrice], type: "scatter", mode: "markers", name: "You", marker: { size: 11, color: MI.series(2), line: { color: MI.css("--surface-1"), width: 2 } }, hovertemplate: "Current: £%{y:,.0f}<extra></extra>" },
+    ], { xaxis: { tickprefix: "£", tickformat: "~s", title: { text: "Deposit" } }, yaxis: { tickprefix: "£", tickformat: "~s" }, margin: { l: 56, r: 10, t: 10, b: 44 }, showlegend: false });
+
+    // target home
+    const t = +S.target, stamp = Afford.sdlt(t, p.ftb);
+    const needDep10 = 0.10 * t + stamp + p.fees, needDep5 = 0.05 * t + stamp + p.fees;
+    const loan10 = t * 0.9, monthlySave = e.saving + (+document.getElementById("extraSave").value || 0);
+    const gap = Math.max(0, needDep10 - p.deposit);
+    const monthsTo = gap === 0 ? 0 : monthlySave > 0 ? Math.ceil(gap / monthlySave) : Infinity;
+    const tPmt = Afford.payment(loan10, rateFor(0.9), p.term);
+    document.getElementById("targetKv").innerHTML = [
+      ["Stamp duty", f.gbp(stamp)], ["Cash needed for a 10% deposit + costs", f.gbp(needDep10)], ["Cash needed for 5% + costs", f.gbp(needDep5)],
+      ["Mortgage at 90% LTV", f.gbp(loan10)], ["Within maximum mortgage?", loan10 <= e.maxLoan ? `<span class="up">Yes, ${f.gbp(e.maxLoan - loan10)} headroom</span>` : `<span class="down">No, ${f.gbp(loan10 - e.maxLoan)} short</span>`],
+      ["Payment at 90% LTV rate", `${f.gbp(tPmt)}/mo`],
+      ["Months of saving to reach 10% deposit", monthsTo === Infinity ? "never at current saving" : monthsTo === 0 ? "already there" : `${monthsTo} (${(monthsTo / 12).toFixed(1)} yrs)`],
+    ].map(([k, v], i, arr) => `<span class="k ${i === arr.length - 1 ? "total" : ""}">${k}</span><span class="v ${i === arr.length - 1 ? "total" : ""}">${v}</span>`).join("");
+
+    boroughTable.update(areas.map((a) => ({ ...a, flat_ok: a.flat_price <= e.maxPrice, home_ok: a.price <= e.maxPrice,
+      flat_pmt: a.flat_price <= e.maxPrice ? Afford.atPrice(p, a.flat_price, rateFor).pmt : null })));
+    const fits = opps.filter((x) => x.indexed <= e.maxPrice).map((x) => ({ ...x, pmt: Afford.atPrice(p, x.indexed, rateFor).pmt }));
+    document.getElementById("fitCount").textContent = `${fits.length} of ${opps.length}`;
+    fitTable.update(fits);
+  }
+  renderBudget(); update();
+  addEventListener("themechange", update);
+  document.getElementById("foot").innerHTML = `Rates as of ${f.month(o.rates_month)} (Bank of England quoted rates) · Tax year 2026/27, England · Illustrative only, not mortgage or financial advice.`;
+})();
+</script>
+</body>
+</html>

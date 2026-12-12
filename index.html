@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>London Housing MI</title>
+<meta name="description" content="London house prices, affordability and mortgage credit risk: an MI product built on HM Land Registry and Bank of England data.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%231b64be%22/%3E%3Ctext x=%2216%22 y=%2221%22 font-size=%2213%22 font-family=%22Arial%22 font-weight=%22bold%22 fill=%22white%22 text-anchor=%22middle%22%3ELH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/style.css">
+<script src="assets/vendor/plotly.min.js"></script>
+<script src="assets/js/common.js"></script>
+</head>
+<body>
+<main>
+  <div id="banner"></div>
+  <section class="hero">
+    <h1>London Housing MI</h1>
+    <p>One data pipeline, three views of the same market: where London homes sell below comparable homes,
+      what a given household can afford, and what a lender's book of similar borrowers looks like under stress.
+      Built from public HM Land Registry, UK House Price Index and Bank of England data, refreshed monthly.</p>
+  </section>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid g3 cards-link" style="margin-bottom:16px">
+    <a class="card" href="real-estate.html">
+      <span class="kicker">Problem 1 · Real estate</span>
+      <h2>Map of opportunities</h2>
+      <p>Borough trends, seasonality and distance from long-run trend. A pricing model scores every sale
+        against comparable homes and lists the ones that sold well below.</p>
+    </a>
+    <a class="card" href="customer.html">
+      <span class="kicker">Problem 2 · Customer</span>
+      <h2>Budget and affordability</h2>
+      <p>Salary, deposit, bills and credit commitments in, maximum mortgage and price out, with the
+        screened sales that fit the budget and the spending changes that matter most.</p>
+    </a>
+    <a class="card" href="bank.html">
+      <span class="kicker">Problem 3 · Bank</span>
+      <h2>Portfolio credit risk</h2>
+      <p>A book of borrowers like the customer, simulated under Bank Rate, house-price and
+        unemployment scenarios: default rates, losses, refinancing shock and capital at risk.</p>
+    </a>
+  </div>
+
+  <div class="grid g-wide">
+    <div class="card">
+      <h2>London average price <span class="small muted" id="hpiMonth"></span></h2>
+      <div class="sub">UK House Price Index, London region, monthly</div>
+      <div id="londonChart" class="chart"></div>
+    </div>
+    <div class="card">
+      <h2>How it is built</h2>
+      <ul class="tight small">
+        <li><b>Extract:</b> Python downloads the UK HPI full file, Price Paid yearly files (Greater London rows) and six Bank of England series.</li>
+        <li><b>Validate:</b> coverage, gaps, duplicates and exclusions are checked and published on the <a href="data.html">Data &amp; quality</a> page.</li>
+        <li><b>Transform:</b> cleaning and aggregation in DuckDB SQL (<code>sql/</code>).</li>
+        <li><b>Model:</b> a gradient-boosted pricing model with out-of-fold scoring; credit-risk parameters calibrated from house-price and rate history.</li>
+        <li><b>Publish:</b> JSON for static dashboards, deployed to GitHub Pages by a monthly GitHub Actions run.</li>
+      </ul>
+      <p class="note">Personal portfolio project. Not financial or mortgage advice. Completed sales are not listings.</p>
+    </div>
+  </div>
+</main>
+<footer id="foot"></footer>
+<script>
+MI.chrome("index.html", LH_PAGES, LH_BRAND);
+(async () => {
+  const [o, meta] = await Promise.all([MI.loadJSON("overview.json"), MI.loadJSON("meta.json")]);
+  MI.seedBanner(meta, document.getElementById("banner"));
+  const f = MI.fmt;
+  document.getElementById("tiles").innerHTML = [
+    MI.tile("London average price", f.gbp(o.london_price), `${f.spct(o.london_chg_12m)} over 12 months`, o.london_chg_12m < 0 ? "down" : "up"),
+    MI.tile("London average flat", f.gbp(o.london_flat), f.month(o.hpi_month)),
+    MI.tile("Sales scored (12m)", f.num(o.sales_12m), `${f.num(o.opportunities)} sold ≥15% below model`),
+    MI.tile("Bank Rate", `${o.bank_rate.toFixed(2)}%`, `monthly average, ${f.month(o.rates_month)}`),
+    MI.tile("2-year fix, 75% LTV", `${o.fix2y75.toFixed(2)}%`, `90% LTV: ${o.fix2y90.toFixed(2)}%`),
+    MI.tile("Pricing model error", f.pct(o.mdape), "median absolute % error"),
+  ].join("");
+  document.getElementById("hpiMonth").textContent = `latest ${f.month(o.hpi_month)}`;
+  const draw = () => MI.plot("londonChart", [{
+    x: o.london_series.dates, y: o.london_series.price, type: "scatter", mode: "lines", name: "London",
+    line: { color: MI.series(1), width: 2 }, hovertemplate: "%{x|%b %Y}<br>£%{y:,.0f}<extra></extra>",
+  }], { hovermode: "x unified", yaxis: { tickprefix: "£", tickformat: "~s" }, showlegend: false });
+  draw(); addEventListener("themechange", draw);
+  document.getElementById("foot").innerHTML = `Data built ${meta.built_utc} UTC · ${meta.attribution[0]}`;
+})();
+</script>
+</body>
+</html>
